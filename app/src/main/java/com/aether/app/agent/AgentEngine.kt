@@ -267,6 +267,8 @@ class AgentEngine(
     private val prepareGitHub: suspend () -> Unit = {},
     private val deviceAccess: com.aether.app.data.env.DeviceAccessManager? = null,
     private val universalMemory: com.aether.app.data.MemoryRepository? = null,
+    /** Standing agent rules injected as binding instruction on every request. */
+    private val agentRules: com.aether.app.data.AgentRuleRepository? = null,
     private val chatOnlyTools: List<com.aether.app.tools.Tool> = emptyList(),
     /** The Chat reminders switch in Settings; off hides the reminder tools. */
     private val remindersEnabled: suspend () -> Boolean = { true },
@@ -2648,6 +2650,9 @@ class AgentEngine(
         sb.append("\n\n# Images in answers\n")
             .append(com.aether.app.core.ChatExperience.imageFrequencyPrompt(effectiveImageFrequency))
         conversation.agent?.let { sb.append(com.aether.app.data.ChatAgentPolicy.prompt(it)) }
+        agentRules?.promptBlock(conversation.agent?.id)?.takeIf { it.isNotBlank() }?.let { block ->
+            sb.append(com.aether.app.data.AgentRuleRepository.PROMPT_HEADER).append(block).append('\n')
+        }
         if (conversation.personalizationEnabled) {
             val instructions = conversation.effectiveInstructions(chatInstructions)
             if (instructions.isNotEmpty()) {

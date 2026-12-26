@@ -163,6 +163,26 @@ data class MemoryEntity(
     @ColumnInfo(defaultValue = "0") val triggerOnly: Boolean = false,
 )
 
+/**
+ * A standing rule the agent must follow on every turn. Rules are injected into
+ * the system prompt as first-class instruction, not as reference data: the
+ * model is told to follow them before anything else and never to drop them.
+ * [agentId] null means the rule applies to every agent in the app.
+ */
+@Entity(tableName = "agent_rules", indices = [Index("agentId"), Index("enabled"), Index("priority")])
+data class AgentRuleEntity(
+    @PrimaryKey val id: String,
+    /** Null applies to every agent; otherwise the Chat agent profile id. */
+    val agentId: String? = null,
+    val title: String = "",
+    val body: String,
+    /** Higher wins the prompt slot when the character budget is tight. */
+    @ColumnInfo(defaultValue = "0") val priority: Int = 0,
+    @ColumnInfo(defaultValue = "1") val enabled: Boolean = true,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
 /** Folders exist on their own so an empty one survives until the user deletes it. */
 @Entity(tableName = "memory_folders")
 data class MemoryFolderEntity(
@@ -866,6 +886,28 @@ interface AetherDao {
     @Query("UPDATE memories SET folder = :folder, updatedAt = :now WHERE folder = :old")
     suspend fun renameMemoryFolder(old: String, folder: String, now: Long)
 
+    // agent rules
+    @Query("SELECT * FROM agent_rules ORDER BY priority DESC, updatedAt DESC")
+    fun agentRulesFlow(): Flow<List<AgentRuleEntity>>
+
+    @Query("SELECT * FROM agent_rules WHERE enabled = 1 AND (agentId IS NULL OR agentId = :agentId) ORDER BY priority DESC, updatedAt DESC")
+    suspend fun enabledAgentRules(agentId: String?): List<AgentRuleEntity>
+
+    @Query("SELECT * FROM agent_rules WHERE id = :id")
+    suspend fun agentRule(id: String): AgentRuleEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAgentRule(rule: AgentRuleEntity)
+
+    @Query("UPDATE agent_rules SET enabled = :enabled, updatedAt = :now WHERE id = :id")
+    suspend fun setAgentRuleEnabled(id: String, enabled: Boolean, now: Long)
+
+    @Query("DELETE FROM agent_rules WHERE id = :id")
+    suspend fun deleteAgentRule(id: String)
+
+    @Query("DELETE FROM agent_rules WHERE agentId = :agentId")
+    suspend fun deleteAgentRulesFor(agentId: String)
+
     // session file changes (GitHub-style "Files changed" per chat)
     @Query(
         "SELECT * FROM session_file_changes WHERE sessionId = :sessionId " +
@@ -898,16 +940,35 @@ interface AetherDao {
         MessageFtsEntity::class,
         MemoryEntity::class,
         MemoryFolderEntity::class,
+        AgentRuleEntity::class,
         ChatAnswerVersionEntity::class,
         SavedAnswerEntity::class,
     ],
-    version = 29,
+    version = 30,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): AetherDao
 
     companion object {
+        val MIGRATION_29_30 = object : androidx.room.migration.Migration(29, 30) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS agent_rules (" +
+                        "id TEXT NOT NULL PRIMARY KEY, " +
+                        "agentId TEXT, " +
+                        "title TEXT NOT NULL, " +
+                        "body TEXT NOT NULL, " +
+                        "priority INTEGER NOT NULL DEFAULT 0, " +
+                        "enabled INTEGER NOT NULL DEFAULT 1, " +
+                        "createdAt INTEGER NOT NULL, " +
+                        "updatedAt INTEGER NOT NULL"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_agent_rules_agentId ON agent_rules (agentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_agent_rules_enabled ON agent_rules (enabled)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_agent_rules_priority ON agent_rules (priority)")
+            }
+        }
         val MIGRATION_28_29 = object : androidx.room.migration.Migration(28, 29) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE memories ADD COLUMN triggerOnly INTEGER NOT NULL DEFAULT 0")
